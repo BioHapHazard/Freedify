@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.6.0] - 2026-12-13
+
+### Added
+- **Soulseek Source (via slskd)** — With the public Tidal/Qobuz proxies gone, Freedify can now fetch lossless FLAC from the Soulseek network through a local [slskd](https://github.com/slskd/slskd) instance. Play a track and Freedify searches Soulseek, picks the best FLAC (exact title, artist/album in the path, length within 3 s of Deezer's, no live/remix/edit unless requested, plausible lossless bitrate, free upload slot / fast peer, 24-bit preferred in Hi-Res mode), downloads it, verifies it's a valid FLAC of the right length, tags it with Deezer metadata + cover art and saves it to the Library. Slow or unresponsive peers are skipped automatically (up to 4 peers, then an artist + album search).
+- **Background downloads** — If a download isn't finished within ~28 s the player skips with *"still downloading from Soulseek — it will play instantly next time"*; the download continues and lands in the Library. Pending downloads don't count toward the "too many failures in a row" stop.
+- **Endpoints** — `GET /api/soulseek/health` (configured / slskd reachable / logged in) and `GET /api/soulseek/status/{id}` (searching / downloading / done / failed). `/api/stream` returns `503` with `Retry-After` while a Soulseek download is still running.
+- **[SOULSEEK_SETUP.md](SOULSEEK_SETUP.md)** — slskd (no shares), Google Drive library via an rclone mount with a capped local cache, Freedify on an always-on laptop, remote listening over Tailscale.
+- Configured with `SLSKD_URL`, `SLSKD_API_KEY`, `SLSKD_DOWNLOADS_DIR`, `SOULSEEK_MODE` (`only` / `first` / `fallback`), `SOULSEEK_WAIT_SECONDS`, `SOULSEEK_MAX_FETCH_MINUTES`.
+
+### Changed
+- README banner: the public proxies (hifi-api instances, Monochrome, squid.wtf, DAB) are not expected to recover on their own; points to the Soulseek setup instead.
+- `DAB_SESSION` / `DAB_VISITOR_ID` marked deprecated in `.env.example` (DAB now requires an invite-only login).
+
+---
+
 ## [1.5.2] - 2026-06-02
 
 ### Added

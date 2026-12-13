@@ -1,12 +1,14 @@
 # Freedify - Music Streaming Web App
 
 > [!WARNING]
-> **⚠️ Music streaming is currently mostly down.** The free third-party Tidal/Qobuz APIs that Freedify relies on for lossless song streaming are offline right now, so searching for and playing individual **songs and albums** will often fail. This is an **upstream outage, not a bug in Freedify** — these community proxies go down and come back on their own. Just retry playback periodically; it will start working again automatically once the APIs recover (no restart or update needed).
+> **⚠️ The free Tidal/Qobuz proxies are down.** Every public lossless proxy Freedify used (hifi-api instances, Monochrome, squid.wtf, DAB) is either offline, out of working Tidal accounts, or now blocks third-party apps, and they are not expected to come back on their own.
+>
+> **✅ Lossless streaming via Soulseek:** run Freedify on an always-on computer with [slskd](https://github.com/slskd/slskd) and it fetches FLACs from Soulseek on demand, building a permanent library (optionally stored in Google Drive). See **[SOULSEEK_SETUP.md](SOULSEEK_SETUP.md)**.
 >
 > **✅ Still working normally:** podcasts, **Phish.in** & **Archive.org** live shows, Jamendo, YouTube Music, imported links (Spotify / SoundCloud / Bandcamp / direct URLs), anything already saved to your **Library**, and all other features.
 
 ```markdown
-*Last updated: March 25, 2026*
+*Last updated: December 13, 2026*
 ```
 
 Stream music and podcasts from anywhere. **Generate smart playlists with AI**, search songs, albums, artists, podcasts or paste URLs from Spotify, SoundCloud, Bandcamp, Archive.org, Phish.in, and more.
@@ -32,6 +34,7 @@ Open [http://localhost:8000](http://localhost:8000) and start streaming! 🎵
 
 ### 🎧 HiFi & Hi-Res Streaming
 - **Lossless FLAC** - Direct 16-bit FLAC streaming from Tidal (HiFi)
+- **Soulseek Source** - On-demand FLAC from Soulseek via a local [slskd](https://github.com/slskd/slskd), saved into your Library ([setup](SOULSEEK_SETUP.md))
 - **Hi-Res Audio** - True **24-bit/192kHz** support powered by multiple Tidal proxy APIs
 - **Hi-Res Mode Toggle** - Click the HiFi button to switch between:
   - **Hi-Res Mode** (Cyan) - Prioritizes 24-bit lossless when available

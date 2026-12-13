@@ -237,6 +237,18 @@ class CacheConfigUpdate(BaseModel):
     max_size_mb: Optional[int] = None
     library_mode: Optional[bool] = None
 
+@app.get("/api/soulseek/health")
+async def soulseek_health():
+    """Whether the Soulseek source is configured, and slskd reachable / logged in."""
+    from app.soulseek_service import soulseek_service
+    return await soulseek_service.health()
+
+@app.get("/api/soulseek/status/{track_id}")
+async def soulseek_status(track_id: str):
+    """State of a Soulseek fetch for a track: searching | downloading | done | failed | none."""
+    from app.soulseek_service import soulseek_service
+    return soulseek_service.status(track_id) or {"state": "none"}
+
 @app.get("/api/cache/config")
 async def cache_config():
     """Return current audio-cache usage, limits, and library-mode status."""
@@ -1000,8 +1012,18 @@ async def stream_audio(
             result = await audio_service.fetch_flac(isrc, q or "", hires=hires, hires_quality=hires_quality, source=source)
             
             if not result:
+                # A Soulseek download that outlived this request keeps going in the
+                # background; tell the client it's pending rather than missing.
+                from app.soulseek_service import soulseek_service
+                ss = soulseek_service.status(isrc)
+                if ss and ss["state"] in ("searching", "downloading"):
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Downloading from Soulseek — try again shortly",
+                        headers={"Retry-After": "30"},
+                    )
                 raise HTTPException(status_code=404, detail="Could not fetch audio")
-            
+
             if isinstance(result[0], str):
                 # It's a URL — cache it for future seek requests
                 target_stream_url = result[0]
@@ -1016,8 +1038,9 @@ async def stream_audio(
                 # (e.g. metadata too sparse to build an Artist/Album path).
                 flac_data, metadata = result
 
-                saved_to_library = False
-                if get_library_mode():
+                # Soulseek results are already saved by the source itself
+                saved_to_library = bool(metadata and metadata.get("_persisted"))
+                if get_library_mode() and not saved_to_library:
                     try:
                         if await save_to_library(isrc, flac_data, metadata):
                             saved_to_library = True

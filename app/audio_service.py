@@ -1041,6 +1041,9 @@ class AudioService:
         """
 
         deezer_info = None
+        # The ID exactly as the client requested it — used as the cache/library key,
+        # so a Soulseek download that finishes in the background is found on replay.
+        request_key = isrc
 
         # --- Direct Qobuz routing: qobuz_ prefixed IDs skip search ---
         if isrc.startswith("qobuz_"):
@@ -1079,6 +1082,28 @@ class AudioService:
             query = isrc.replace("query:", "")
             isrc = ""
             logger.info(f"ListenBrainz track — searching by query: {query}")
+
+        # ============================================================
+        # SOULSEEK (local slskd) — see app/soulseek_service.py
+        # mode "only": Soulseek is the sole source; "first": before Tidal/Qobuz;
+        # "fallback": after them.
+        # ============================================================
+        from app.soulseek_service import soulseek_service
+        if soulseek_service.is_enabled() and soulseek_service.mode in ("only", "first"):
+            result = await self._fetch_from_soulseek(request_key, isrc, query, deezer_info, hires)
+            if result or soulseek_service.mode == "only":
+                return result
+
+        result = await self._fetch_from_proxies(isrc, query, hires, hires_quality, source)
+        if result:
+            return result
+
+        if soulseek_service.is_enabled() and soulseek_service.mode == "fallback":
+            return await self._fetch_from_soulseek(request_key, isrc, query, deezer_info, hires)
+        return None
+
+    async def _fetch_from_proxies(self, isrc: str, query: str, hires: bool, hires_quality: str, source: str) -> Optional[tuple]:
+        """The Tidal / Qobuz / DAB proxy chain (see fetch_flac docstring)."""
 
         # ============================================================
         # PATH SELECTION
@@ -1138,6 +1163,98 @@ class AudioService:
     # PRIVATE HELPERS — One per source, clean and isolated
     # ============================================================
     
+    async def _deezer_lookup_for(self, isrc: str, query: str, deezer_info: Optional[Dict]) -> Optional[Dict]:
+        """Best-effort Deezer track object (title, artist, album, duration, cover)."""
+        if deezer_info and "error" not in deezer_info:
+            return deezer_info
+        if isrc:
+            info = await self.get_deezer_track_info(isrc)
+            if info:
+                return info
+        if query:
+            try:
+                r = await self.client.get("https://api.deezer.com/search/track", params={"q": query, "limit": 1})
+                data = r.json().get("data") if r.status_code == 200 else None
+                if data:
+                    # Search results lack release_date / track_position; fetch the full track
+                    full = await self.client.get(f"https://api.deezer.com/track/{data[0]['id']}")
+                    if full.status_code == 200 and "error" not in full.json():
+                        return full.json()
+                    return data[0]
+            except Exception as e:
+                logger.debug(f"Deezer query lookup failed: {e}")
+        return None
+
+    async def _fetch_from_soulseek(self, request_key: str, isrc: str, query: str,
+                                   deezer_info: Optional[Dict], hires: bool) -> Optional[tuple]:
+        """Fetch a FLAC from Soulseek via slskd; returns (flac_bytes, meta) or None.
+
+        If the download is still running after SOULSEEK_WAIT_SECONDS this returns None,
+        but the download continues and is saved to the Library/cache when it finishes
+        (main.py reports it as pending via soulseek_service.status()).
+        """
+        from app.soulseek_service import soulseek_service, SoulseekPending
+        from app.cache import get_library_mode, save_to_library
+
+        info = await self._deezer_lookup_for(isrc, query, deezer_info)
+        if info:
+            album = info.get("album") or {}
+            contributors = [c.get("name") for c in info.get("contributors") or [] if c.get("name")]
+            artist_name = (info.get("artist") or {}).get("name", "")
+            target = {
+                "title": info.get("title") or "",
+                "artist": artist_name,
+                "album": album.get("title") or "",
+                "duration": int(info["duration"]) if info.get("duration") else None,
+                "hires": hires,
+            }
+            base_meta = {
+                "title": info.get("title"),
+                "artists": ", ".join(contributors) if contributors else artist_name,
+                "album": album.get("title"),
+                "year": (info.get("release_date") or album.get("release_date") or "")[:4],
+                "track_number": info.get("track_position"),
+                "cover_url": album.get("cover_xl") or album.get("cover_big"),
+            }
+        elif query:
+            target = {"title": query, "artist": "", "album": "", "duration": None, "hires": hires}
+            base_meta = {"title": query, "artists": "", "album": ""}
+        else:
+            logger.warning(f"Soulseek: no metadata to search with for {request_key}")
+            return None
+
+        async def finalize(flac_bytes: bytes, file_info: Dict) -> tuple:
+            meta = {k: v for k, v in base_meta.items() if k != "cover_url"}
+            meta["is_hi_res"] = (file_info.get("bit_depth") or 0) >= 24
+            meta["source"] = "soulseek"
+            if base_meta.get("cover_url"):
+                meta["album_art_data"] = await self._cached_fetch_art(base_meta["cover_url"])
+            try:
+                flac_bytes = await asyncio.get_event_loop().run_in_executor(
+                    None, self.embed_metadata, flac_bytes, "flac", meta
+                )
+            except Exception as e:
+                logger.debug(f"FLAC tag embed skipped: {e}")
+
+            # Persist here (not in main.py) so downloads that outlive the play request
+            # still land in the Library / cache.
+            saved = False
+            if get_library_mode():
+                try:
+                    saved = bool(await save_to_library(request_key, flac_bytes, meta))
+                except Exception as e:
+                    logger.warning(f"Could not save Soulseek track to library: {e}")
+            if not saved:
+                saved = await cache_file(request_key, flac_bytes, "flac")
+            meta["_persisted"] = bool(saved)
+            return (flac_bytes, meta)
+
+        try:
+            return await soulseek_service.fetch(request_key, target, finalize)
+        except SoulseekPending:
+            logger.info(f"Soulseek: still downloading {target['artist']} - {target['title']} (continuing in background)")
+            return None
+
     async def _fetch_from_tidal(self, isrc: str, query: str, quality: str = "LOSSLESS", is_hires: bool = False) -> Optional[tuple]:
         """Fetch lossless audio from the Tidal hifi-api proxy pool.
 

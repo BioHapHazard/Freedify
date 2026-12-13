@@ -320,6 +320,20 @@ export async function updateFormatBadge(audioSrc) {
 }
 
 // ========== LOAD TRACK ==========
+// Ask the server whether a Soulseek fetch for this track is in progress.
+// Returns 'searching' | 'downloading' | 'done' | 'failed' | 'none' (or null on error).
+async function getSoulseekState(track) {
+    try {
+        const id = track.isrc || track.id;
+        if (!id) return null;
+        const res = await fetch(`/api/soulseek/status/${encodeURIComponent(id)}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        return (await res.json()).state || null;
+    } catch {
+        return null;
+    }
+}
+
 export async function loadTrack(track) {
     // Force-clear stale loadInProgress guard (e.g. previous load froze mid-flight)
     if (audio.loadInProgress) {
@@ -471,18 +485,28 @@ export async function loadTrack(track) {
     } catch (error) {
         console.error('Playback error:', error);
         if (hideLoading) hideLoading();
-        audio.consecutiveFailures++;
+        // A Soulseek download still in progress isn't a real failure: it keeps
+        // going on the server and the track will play instantly next time.
+        const soulseek = await getSoulseekState(track);
+        const pending = soulseek === 'searching' || soulseek === 'downloading';
+        if (!pending) audio.consecutiveFailures++;
+
+        let reason = 'failed to load';
+        if (pending) reason = 'still downloading from Soulseek, it will play instantly next time';
+        else if (soulseek === 'failed') reason = 'not found on Soulseek';
 
         if (audio.consecutiveFailures < audio.MAX_CONSECUTIVE_FAILURES && state.currentIndex < state.queue.length - 1) {
-            showToast(`Skipping "${track.name}" — failed to load`);
+            showToast(`Skipping "${track.name}" — ${reason}`);
             audio.loadInProgress = false;
             playNext();
             return;
         } else if (audio.consecutiveFailures >= audio.MAX_CONSECUTIVE_FAILURES) {
             if (showError) showError(`Unable to play — ${audio.consecutiveFailures} tracks failed in a row. Please check your connection.`);
             audio.consecutiveFailures = 0;
+        } else if (pending) {
+            showToast(`"${track.name}" is ${reason.replace('still ', '')}`);
         } else {
-            if (showError) showError('Failed to load track. No more tracks in queue.');
+            if (showError) showError(`Failed to load track (${reason}). No more tracks in queue.`);
         }
     } finally {
         audio.loadInProgress = false;
