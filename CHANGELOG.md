@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Background downloads** — If a download isn't finished within ~28 s the player skips with *"still downloading from Soulseek — it will play instantly next time"*; the download continues and lands in the Library. Pending downloads don't count toward the "too many failures in a row" stop.
 - **Endpoints** — `GET /api/soulseek/health` (configured / slskd reachable / logged in) and `GET /api/soulseek/status/{id}` (searching / downloading / done / failed). `/api/stream` returns `503` with `Retry-After` while a Soulseek download is still running.
 - **[SOULSEEK_SETUP.md](SOULSEEK_SETUP.md)** — slskd (no shares), Google Drive library via an rclone mount with a capped local cache, Freedify on an always-on laptop, remote listening over Tailscale.
+- **macOS installer (`macos/install.sh`)** — One command sets up a Mac: downloads the official rclone and native slskd builds for Apple Silicon or Intel, writes an slskd config that shares nothing and keeps its API on localhost, connects Google Drive (`drive.file` access only), installs Freedify's Python packages, fills in `.env`, and installs three launchd agents (slskd, the Drive mount via `rclone nfsmount` — no macFUSE needed — and Freedify, which waits for the mount). Safe to re-run; `macos/uninstall.sh` removes the services.
 - Configured with `SLSKD_URL`, `SLSKD_API_KEY`, `SLSKD_DOWNLOADS_DIR`, `SOULSEEK_MODE` (`only` / `first` / `fallback`), `SOULSEEK_WAIT_SECONDS`, `SOULSEEK_MAX_FETCH_MINUTES`.
 
 ### Changed
